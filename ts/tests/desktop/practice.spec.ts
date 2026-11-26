@@ -65,6 +65,8 @@ test.describe("practice", () => {
         await expect(remaining).toHaveText(/^\d+ left$/);
         const left = await remaining.innerText();
 
+        // Space does nothing until the card is showing its question.
+        await expect(page.locator("button.show-answer")).toBeVisible();
         await page.keyboard.press("Space");
         await expect(page.locator("button.ease1 .interval")).toHaveText("Soon");
         await expect(page.locator("button.ease3 .interval")).toHaveText("Next round");
@@ -78,6 +80,28 @@ test.describe("practice", () => {
         await page.locator("button.ease1").click();
         await expect(page.locator("button.show-answer")).toBeVisible();
         await expect(remaining).toHaveText(left);
+    });
+
+    test("Space the moment Show Answer appears keeps the answer and its buttons", async ({ page }) => {
+        // Slow down a call the reviewer awaits while it puts a card up, so a
+        // Space that arrives too early would land in the middle of it.
+        await page.route("**/_anki/encodeIriPaths", async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            await route.continue();
+        });
+        await openDeck(page);
+        await page.getByRole("button", { name: "Practice all cards" }).click();
+        const card = page.frameLocator("iframe[title=card]").locator("#qa");
+        for (let i = 0; i < 2; i++) {
+            await page.locator("button.show-answer").waitFor();
+            await page.keyboard.press("Space");
+            await expect(page.locator("button.ease3")).toBeVisible();
+            // Still there once every slowed call has come back.
+            await page.waitForTimeout(1000);
+            await expect(page.locator("button.ease3")).toBeVisible();
+            await expect(card).toContainText("City");
+            await page.locator("button.ease3").click();
+        }
     });
 
     test("studying afterwards goes back to the scheduler's four answers", async ({ page }) => {

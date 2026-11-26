@@ -551,7 +551,6 @@ export class ReviewerController {
         if (!card || !rendered || !this.view) {
             return;
         }
-        this.state.set("question");
         this.typedAnswer = null;
         if (this.autoplay) {
             avPlayer.playTags(rendered.questionTags);
@@ -567,6 +566,9 @@ export class ReviewerController {
         this.view.drawFlag(get(this.flag));
         this.view.drawMark(get(this.marked));
         this.buttons.set([]);
+        // Only now: Space or Show Answer during the awaits above would show
+        // the answer, then this would redraw the question with no buttons.
+        this.state.set("question");
         this.runStateMutation();
         this.scheduleAdvance(this.config?.secondsToShowQuestion ?? 0, () => this.onQuestionTimeout());
     }
