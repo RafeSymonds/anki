@@ -26,12 +26,19 @@ export default defineConfig({
     },
     // WebKit is the engine the real window uses; Chromium is kept for its
     // tooling. ANKI_E2E_BROWSERS=chromium (or webkit) runs one of them.
+    //
+    // WebKit runs as two projects, so two browser instances: one instance
+    // stops loading pages at about its 64th test (the connection opens, the
+    // request is never sent), whichever spec that is. Each project gets its
+    // own worker and browser; the split is by file name, so zz-first-run.spec
+    // still runs last.
     projects: [
         { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-        { name: "webkit", use: { ...devices["Desktop Safari"] } },
+        { name: "webkit", testMatch: /\/[a-m][^/]*\.spec\.ts$/, use: { ...devices["Desktop Safari"] } },
+        { name: "webkit-2", testMatch: /\/[n-z][^/]*\.spec\.ts$/, use: { ...devices["Desktop Safari"] } },
     ].filter((project) => {
         const wanted = process.env.ANKI_E2E_BROWSERS;
-        return !wanted || wanted.split(",").includes(project.name);
+        return !wanted || wanted.split(",").some((name) => project.name.split("-")[0] === name);
     }),
     webServer: {
         command: `bin/anki serve ${PORT} --fresh`,

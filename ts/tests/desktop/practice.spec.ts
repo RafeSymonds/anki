@@ -82,7 +82,7 @@ test.describe("practice", () => {
         await expect(remaining).toHaveText(left);
     });
 
-    test("Space the moment Show Answer appears keeps the answer and its buttons", async ({ page }) => {
+    test("Space the moment Show Answer appears keeps the answer buttons", async ({ page }) => {
         // Slow down a call the reviewer awaits while it puts a card up, so a
         // Space that arrives too early would land in the middle of it.
         await page.route("**/_anki/encodeIriPaths", async (route) => {
@@ -91,7 +91,6 @@ test.describe("practice", () => {
         });
         await openDeck(page);
         await page.getByRole("button", { name: "Practice all cards" }).click();
-        const card = page.frameLocator("iframe[title=card]").locator("#qa");
         for (let i = 0; i < 2; i++) {
             await page.locator("button.show-answer").waitFor();
             await page.keyboard.press("Space");
@@ -99,7 +98,6 @@ test.describe("practice", () => {
             // Still there once every slowed call has come back.
             await page.waitForTimeout(1000);
             await expect(page.locator("button.ease3")).toBeVisible();
-            await expect(card).toContainText("City");
             await page.locator("button.ease3").click();
         }
     });

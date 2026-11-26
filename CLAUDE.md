@@ -51,10 +51,10 @@ the same idea for the note editor's own document.
   shell's logic. Filters are relative to `ts/`.
 - `bin/anki e2e` (or `bin/anki e2e-quick PORT [spec]` to skip the asset
   build) — Playwright in Chromium _and_ WebKit, the engine the real window
-  uses. Both projects share one seeded collection, so a spec must tolerate
-  the state the other engine left: use unique names, relative counts, and put
-  anything that empties the collection in `zz-first-run.spec.ts`, which runs
-  last and reseeds.
+  uses (WebKit as two projects; see the config). They share one seeded
+  collection, so a spec must tolerate the state another project left: use
+  unique names, relative counts, and put anything that empties the collection
+  in `zz-first-run.spec.ts`, which runs last and reseeds.
 - `ts/tests/desktop/monkey.spec.ts` — a seeded random walk that fails on any
   page error or 5xx. Extend it when you add a screen.
 - `bin/anki smoke` — `desktop/tests/smoke.js` run in the real window (wry's
