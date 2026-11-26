@@ -326,8 +326,11 @@ publishes it as a GitHub release, so installing it means downloading one .dmg.
 
 ```
 bin/anki release 0.2.0     # = gh workflow run desktop-release.yml -f version=0.2.0
-git push origin v0.2.0     # a tag push runs the same workflow
 ```
+
+No workflow in this fork runs on its own: every one is `workflow_dispatch`
+only, because there are no Actions minutes for CI. Tests run locally (see
+Testing).
 
 The run stamps the version into `desktop/tauri.conf.json` (the committed value
 is only a placeholder for dev builds), builds the web assets with `just web`,

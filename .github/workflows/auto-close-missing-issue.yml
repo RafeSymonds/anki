@@ -1,8 +1,7 @@
 name: Auto-close PRs without linked issue
 
+# Manual only: this fork runs no CI on GitHub (no Actions minutes).
 on:
-  schedule:
-    - cron: '0 0 * * *'  # daily at midnight UTC
   workflow_dispatch:
 
 jobs:

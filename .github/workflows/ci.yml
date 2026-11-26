@@ -1,12 +1,8 @@
 name: CI
 
+# Manual only: this fork runs no CI on GitHub (no Actions minutes).
 on:
   workflow_dispatch:
-  push:
-    branches: [main, 'release/**']
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled]
 
 concurrency:
   group: ci-${{ github.ref }}

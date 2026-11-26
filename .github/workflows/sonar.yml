@@ -1,9 +1,8 @@
 name: SonarCloud
 
+# Manual only: this fork runs no CI on GitHub (no Actions minutes).
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
+  workflow_dispatch:
 
 # Minimal privileges: read the repo and read artifacts from the triggering
 # CI run (download-artifact across runs needs actions: read).

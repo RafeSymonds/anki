@@ -1,8 +1,8 @@
 name: Check Linked Issue
 
+# Manual only: this fork runs no CI on GitHub (no Actions minutes).
 on:
-  pull_request_target:
-    types: [opened, edited, labeled, reopened]
+  workflow_dispatch:
 
 jobs:
   check-linked-issue:
