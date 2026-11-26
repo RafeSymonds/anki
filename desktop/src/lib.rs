@@ -375,7 +375,12 @@ fn run_window(options: Options) {
             })
             .build()?;
             #[cfg(target_os = "macos")]
-            window.with_webview(|webview| unsafe { js_dialogs::install(webview.inner()) })?;
+            window.with_webview(move |webview| unsafe {
+                js_dialogs::install(webview.inner());
+                if in_background {
+                    smoke::keep_hidden_page_running(webview.inner());
+                }
+            })?;
             let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
             let _ = window.set_background_color(Some(ground_color(dark)));
             if !in_background {

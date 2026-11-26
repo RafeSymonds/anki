@@ -54,7 +54,15 @@
     const deckRows = () => [...document.querySelectorAll("nav.sidebar .row")];
     const deckRow = (name) => deckRows().find((row) => text(row.querySelector(".name")) === name);
 
+    /**
+     * A progress line in the log, so a run that stalls shows where. Only at
+     * check boundaries: requests wake a throttled page, so logging inside
+     * waits would hide the stall the first check is there to catch.
+     */
+    const log = (line) => fetch("/_desktop/smokeLog", { method: "POST", body: line });
+
     async function check(name, run) {
+        await log(`start ${name}`);
         try {
             await run();
             results.push(`ok    ${name}`);
@@ -62,6 +70,7 @@
             failed = true;
             results.push(`FAIL  ${name}: ${error?.message ?? error}`);
         }
+        await log(results.at(-1));
     }
 
     function expectEqual(actual, expected, what) {
@@ -102,6 +111,19 @@
             await sleep(50);
         }
     }
+
+    await check("timers run although the window is hidden", async () => {
+        // WebKit throttles a hidden page until its timers barely fire, and
+        // every wait here polls with one (smoke.rs keep_hidden_page_running).
+        const start = Date.now();
+        for (let i = 0; i < 20; i++) {
+            await sleep(50);
+        }
+        const took = Date.now() - start;
+        if (took > 10_000) {
+            throw new Error(`twenty 50 ms sleeps took ${took} ms`);
+        }
+    });
 
     await check("the shell lists the seeded decks", async () => {
         await waitFor("the Default and Demo decks", () => deckRow("Default") && deckRow("Demo"), 30_000);
@@ -217,6 +239,7 @@
         document.querySelector("button.back").click();
     });
 
+    await log("reporting");
     await desktop("smokeDone", { ok: !failed, report: results.join("\n") });
 })().catch((error) =>
     fetch("/_desktop/smokeDone", {

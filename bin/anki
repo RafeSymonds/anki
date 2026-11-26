@@ -182,6 +182,8 @@ smoke() {
         status=$?
     grep -E '^(ok|FAIL)' "$log" || true
     if [[ $status -ne 0 ]]; then
+        # A stall (exit 2) has no report; the last progress lines show where.
+        grep '^smoke: ' "$log" | tail -3 >&2
         echo "smoke run failed (exit $status); full log: $log" >&2
     fi
     return $status

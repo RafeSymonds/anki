@@ -340,7 +340,10 @@ GitHub. Other pages (reviewer, editor) need `just web` after a change.
    spec passed. `--smoke` keeps the app out of the way (no Dock icon, never
    active, window never shown) and answers each confirm or prompt from the
    script's `smokeAnswer` queue without showing the sheet, so it can run while
-   you work. Add a check to `desktop/tests/smoke.js` when a feature depends on
+   you work. A page in a window never shown is hidden to WebKit, which
+   throttles its timers until the script's waits stall; `--smoke` turns that
+   throttling off. A run that stalls exits 2 and prints the last check it
+   started. Add a check to `desktop/tests/smoke.js` when a feature depends on
    something only the real window does.
 
 ## Releasing

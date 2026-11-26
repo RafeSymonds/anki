@@ -14,7 +14,8 @@
 //! The script talks back through `/_desktop/smoke*` commands, refused
 //! outside a smoke run: `smokeAnswer` queues the answer for the next confirm
 //! or prompt (js_dialogs.rs), `smokeDialogs` lists the dialogs shown so far,
-//! and `smokeDone` ends the run with `{ok, report}`.
+//! `smokeLog` prints a progress line (so a run that stalls shows where), and
+//! `smokeDone` ends the run with `{ok, report}`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -54,6 +55,42 @@ pub fn prepare(state: &AppState, script: &Path) -> anyhow::Result<String> {
     Ok(source)
 }
 
+/// The window of a smoke run is never shown, so WebKit treats its page as
+/// hidden: it throttles the page's timers until they barely fire and lets
+/// App Nap suspend its process, and the script's waits stall (twenty 50 ms
+/// sleeps did not finish in three minutes). Turn both off. These are WebKit
+/// SPI on WKPreferences, so a WebKit without them is reported and skipped.
+///
+/// # Safety
+/// `webview` must be the window's WKWebView, on the main thread.
+#[cfg(target_os = "macos")]
+pub unsafe fn keep_hidden_page_running(webview: *mut std::ffi::c_void) {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::runtime::Bool;
+    use objc2::runtime::MessageReceiver;
+    use objc2::sel;
+
+    let webview = &*(webview as *const AnyObject);
+    let config: Retained<AnyObject> = msg_send![webview, configuration];
+    let preferences: Retained<AnyObject> = msg_send![&*config, preferences];
+    for selector in [
+        sel!(_setHiddenPageDOMTimerThrottlingEnabled:),
+        sel!(_setPageVisibilityBasedProcessSuppressionEnabled:),
+    ] {
+        let known: bool = msg_send![&*preferences, respondsToSelector: selector];
+        if known {
+            let () = (&*preferences).send_message(selector, (Bool::NO,));
+        } else {
+            eprintln!(
+                "smoke: this WebKit has no {}",
+                selector.name().to_string_lossy()
+            );
+        }
+    }
+}
+
 pub fn handle(state: &AppState, cmd: &str, body: &[u8]) -> Reply {
     if !state.in_smoke_mode() {
         return text(
@@ -70,6 +107,10 @@ pub fn handle(state: &AppState, cmd: &str, body: &[u8]) -> Reply {
             Err(err) => text(StatusCode::BAD_REQUEST, err.to_string()),
         },
         "smokeDialogs" => json(serde_json::to_value(js_dialogs::test_dialog_log()).expect("json")),
+        "smokeLog" => {
+            eprintln!("smoke: {}", String::from_utf8_lossy(body));
+            json(Value::Null)
+        }
         "smokeDone" => match serde_json::from_slice::<Verdict>(body) {
             Ok(verdict) => {
                 eprintln!("{}", verdict.report);
