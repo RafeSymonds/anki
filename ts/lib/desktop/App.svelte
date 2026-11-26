@@ -23,6 +23,7 @@ active.
         flattenTree,
         isFreshCollection,
         renameDeckTo,
+        revealDeck,
         selectDeck,
         setCollapsed,
     } from "./decks";
@@ -424,6 +425,7 @@ active.
             return;
         }
         const id = await createDeck(name.trim());
+        await revealDeck(id);
         await onSelectDeck(id);
     }
 
@@ -434,6 +436,7 @@ active.
             return;
         }
         await renameDeckTo(id, name.trim());
+        await revealDeck(id);
         await refreshDecks();
     }
 

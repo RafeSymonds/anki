@@ -31,19 +31,17 @@ export interface DeckRow {
     reviewCount: number;
 }
 
-export function shortName(name: string): string {
-    const parts = name.split("::");
-    return parts[parts.length - 1];
-}
-
-/** Rows in display order, omitting the children of collapsed decks. */
+/** Rows in display order, omitting the children of collapsed decks. A tree
+ * node carries only the last part of its name, so the full name is built from
+ * the path. */
 export function flattenTree(root: DeckTreeNode): DeckRow[] {
     const rows: DeckRow[] = [];
-    const visit = (node: DeckTreeNode): void => {
+    const visit = (node: DeckTreeNode, parent: string): void => {
+        const name = parent ? `${parent}::${node.name}` : node.name;
         rows.push({
             id: node.deckId,
-            name: node.name,
-            shortName: shortName(node.name),
+            name,
+            shortName: node.name,
             level: node.level,
             collapsed: node.collapsed,
             hasChildren: node.children.length > 0,
@@ -54,14 +52,40 @@ export function flattenTree(root: DeckTreeNode): DeckRow[] {
         });
         if (!node.collapsed) {
             for (const child of node.children) {
-                visit(child);
+                visit(child, name);
             }
         }
     };
     for (const child of root.children) {
-        visit(child);
+        visit(child, "");
     }
     return rows;
+}
+
+/** The collapsed decks above `deckId`, outermost first. Expanding them makes
+ * its row visible; rslib creates a missing parent collapsed. */
+export function collapsedAncestors(root: DeckTreeNode, deckId: bigint): bigint[] {
+    const search = (node: DeckTreeNode, above: DeckTreeNode[]): bigint[] | null => {
+        if (node.deckId === deckId) {
+            return above.filter((deck) => deck.collapsed).map((deck) => deck.deckId);
+        }
+        const path = node === root ? above : [...above, node];
+        for (const child of node.children) {
+            const found = search(child, path);
+            if (found) {
+                return found;
+            }
+        }
+        return null;
+    };
+    return search(root, []) ?? [];
+}
+
+/** Expand whatever hides the deck's row in the sidebar. */
+export async function revealDeck(deckId: bigint): Promise<void> {
+    for (const parent of collapsedAncestors(await fetchDeckTree(), deckId)) {
+        await setCollapsed(parent, false);
+    }
 }
 
 export function findNode(root: DeckTreeNode, deckId: bigint): DeckTreeNode | undefined {

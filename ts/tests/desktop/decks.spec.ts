@@ -7,18 +7,30 @@
 
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-/** The sidebar row for a top-level deck (a subdeck's row shows only its last part). */
+/** The sidebar row for a deck by its full name; the row shows only the last part. */
 function deckRow(page: Page, name: string): Locator {
     return page.locator("nav.sidebar .row", { has: page.locator(`.name[title="${name}"]`) });
 }
 
-/** Answer the next dialog and record what it asked. */
-function answerNextDialog(page: Page, answer: string | null): { type?: string; message?: string } {
-    const seen: { type?: string; message?: string } = {};
+interface SeenDialog {
+    type?: string;
+    message?: string;
+    defaultValue?: string;
+}
+
+/** Answer the next dialog and record what it asked. `answer` is the text to
+ * accept, null to cancel, or "as offered" to accept a prompt's default. */
+function answerNextDialog(page: Page, answer: string | null | { asOffered: true }): SeenDialog {
+    const seen: SeenDialog = {};
     page.once("dialog", (dialog) => {
         seen.type = dialog.type();
         seen.message = dialog.message();
-        void (answer === null ? dialog.dismiss() : dialog.accept(answer));
+        seen.defaultValue = dialog.defaultValue();
+        if (answer === null) {
+            void dialog.dismiss();
+        } else {
+            void dialog.accept(typeof answer === "string" ? answer : dialog.defaultValue());
+        }
     });
     return seen;
 }
@@ -60,13 +72,37 @@ test.describe("deck list actions", () => {
         await createDeckFromMenu(page);
         const parentRow = deckRow(page, parent);
         await expect(parentRow).toBeVisible();
-        // rslib creates the missing parent collapsed, as it always has.
-        await expect(page.getByRole("heading", { level: 1, name: `${parent}::Child` })).toBeVisible();
-        await parentRow.locator("button.disclosure").click();
-        // The new subdeck is the row right under its parent, by its own name.
+        // rslib creates the missing parent collapsed; the sidebar opens it so
+        // the new deck shows, right under its parent, by its own name.
         const child = parentRow.locator("xpath=following-sibling::div[1]");
         await expect(child).toHaveClass(/current/);
         await expect(child.locator(".name")).toHaveText("Child");
+        await expect(child.locator(".name")).toHaveAttribute("title", `${parent}::Child`);
+        await expect(page.getByRole("heading", { level: 1, name: `${parent}::Child` })).toBeVisible();
+    });
+
+    test("renaming a subdeck starts from its full name and keeps it in place", async ({ page }, info) => {
+        const parent = `Nest ${info.project.name} ${Date.now()}`;
+        await page.goto("/");
+        await expect(deckRow(page, "Default")).toBeVisible();
+        answerNextDialog(page, `${parent}::Old`);
+        await createDeckFromMenu(page);
+        await expect(deckRow(page, `${parent}::Old`)).toBeVisible();
+
+        const asked = answerNextDialog(page, `${parent}::New`);
+        await deckMenu(page, `${parent}::Old`, "Rename");
+        const renamed = deckRow(page, `${parent}::New`);
+        await expect(renamed).toBeVisible();
+        expect(asked.defaultValue).toBe(`${parent}::Old`);
+        await expect(deckRow(page, "New")).toHaveCount(0);
+        await expect(deckRow(page, parent).locator("xpath=following-sibling::div[1]")).toHaveText(/New/);
+
+        // Accepting the name as offered changes nothing.
+        const unchanged = answerNextDialog(page, { asOffered: true });
+        await deckMenu(page, `${parent}::New`, "Rename");
+        await expect.poll(() => unchanged.defaultValue).toBe(`${parent}::New`);
+        await expect(renamed).toBeVisible();
+        await expect(deckRow(page, "New")).toHaveCount(0);
     });
 
     test("cancelling Create Deck, or giving no name, adds nothing", async ({ page }) => {
