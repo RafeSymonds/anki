@@ -22,6 +22,19 @@ function resetGate(): void {
 }
 resetGate();
 
+/**
+ * Searches (or search strings) to hold until released, by text; a test
+ * uses these to make an earlier search finish after a later one.
+ */
+const held = new Map<string, Promise<void>>();
+function hold(text: string): () => void {
+    let release: () => void = () => undefined;
+    held.set(text, new Promise<void>((resolve) => (release = resolve)));
+    return release;
+}
+/** Row ids searchCards returns, by search; [1n, 2n] otherwise. */
+const results: Record<string, bigint[]> = {};
+
 /** What settingsSet stored, by key. */
 const settings: Record<string, unknown> = {};
 vi.mock("../desktop-api", () => ({
@@ -51,14 +64,17 @@ vi.mock("@generated/backend", () => {
         getConfigString: () => configGate.then(() => ({ val: "" })),
         buildSearchString: async (node: unknown) => {
             const filter = (node as SearchNode).filter;
+            await held.get(`build ${filter.value}`);
             if (filter.case === "deck") {
                 return { val: `deck:${filter.value}` };
             }
             return { val: filter.case === "parsableText" && filter.value ? filter.value : "deck:*" };
         },
         searchCards: async (request: unknown) => {
-            searches.push((request as { search: string }).search);
-            return { ids: [1n, 2n] };
+            const search = (request as { search: string }).search;
+            searches.push(search);
+            await held.get(`search ${search}`);
+            return { ids: results[search] ?? [1n, 2n] };
         },
     };
     return new Proxy(
@@ -73,6 +89,7 @@ vi.mock("@generated/backend", () => {
 });
 
 import { BrowserController } from "./browser";
+import { type SidebarItem, textNode } from "./search";
 
 async function settle(): Promise<void> {
     for (let i = 0; i < 10; i++) {
@@ -132,6 +149,52 @@ describe("browser start-up", () => {
         await started;
         expect(searches).toEqual(["deck:current"]);
         expect(get(controller.searchText)).toBe("");
+    });
+});
+
+describe("overlapping searches", () => {
+    beforeEach(() => {
+        held.clear();
+        results["tag:demo"] = [7n];
+        results["deck:Default"] = [8n, 9n];
+    });
+
+    async function started(): Promise<BrowserController> {
+        const controller = controllerWithoutSidebar();
+        const start = controller.start(null);
+        releaseConfig();
+        await start;
+        return controller;
+    }
+
+    it("a saved search clicked while Enter's search is still being built wins", async () => {
+        const controller = await started();
+        const release = hold("build tag:demo");
+        controller.searchText.set("tag:demo");
+        const typed = controller.searchFromInput();
+        await settle();
+        const saved = { node: textNode("deck:Default") } as SidebarItem;
+        await controller.sidebarSearch(saved, {});
+        release();
+        await typed;
+
+        expect(get(controller.searchText)).toBe("deck:Default");
+        expect(get(controller.items)).toEqual([8n, 9n]);
+        expect(searches).not.toContain("tag:demo");
+    });
+
+    it("rows from a slower earlier search do not replace a later one's", async () => {
+        const controller = await started();
+        const release = hold("search tag:demo");
+        const first = controller.searchFor("tag:demo");
+        await settle();
+        await controller.searchFor("deck:Default");
+        release();
+        await first;
+
+        expect(get(controller.searchText)).toBe("deck:Default");
+        expect(get(controller.items)).toEqual([8n, 9n]);
+        expect(get(controller.searching)).toBe(false);
     });
 });
 

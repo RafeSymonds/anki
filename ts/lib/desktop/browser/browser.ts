@@ -196,6 +196,14 @@ export class BrowserController {
         this.resolveReady = resolve;
     });
     private searched = false;
+    /**
+     * Bumped when the user asks for a search. One asked for earlier gives
+     * way if its search string is still being built, so a slow earlier
+     * search cannot put its text back in the box.
+     */
+    private searchRequest = 0;
+    /** Bumped whenever rows are fetched; an older fetch then drops its result. */
+    private fetchRequest = 0;
 
     // Setup
     // ---
@@ -265,6 +273,7 @@ export class BrowserController {
     async searchFromInput(): Promise<void> {
         // Read the box now: a search typed while loading beats the default one.
         const text = normaliseSearchText(get(this.searchText));
+        const request = ++this.searchRequest;
         this.searched = true;
         await this.ready;
         let normed: string;
@@ -272,6 +281,9 @@ export class BrowserController {
             normed = (await buildSearchString(textNode(text), { alertOnError: false })).val;
         } catch (err) {
             this.notify(String((err as Error).message ?? err));
+            return;
+        }
+        if (request !== this.searchRequest) {
             return;
         }
         await this.searchFor(normed);
@@ -286,6 +298,7 @@ export class BrowserController {
 
     /** `Browser.search_for`: run `search`, showing `prompt` in the box if given. */
     async searchFor(search: string, prompt: string | null = null): Promise<void> {
+        ++this.searchRequest;
         this.searched = true;
         this.lastSearch = search;
         this.searchText.set(prompt ?? search);
@@ -316,17 +329,25 @@ export class BrowserController {
 
     /** Run the last search again, keeping the selection where possible (`Table.search`). */
     async search(): Promise<void> {
+        const request = ++this.fetchRequest;
         this.searching.set(true);
         try {
-            const oldItems = get(this.items);
-            const oldSelection = get(this.selection);
             const items = await this.findItems(this.lastSearch);
+            if (request !== this.fetchRequest) {
+                return;
+            }
+            // Read the old rows only now: a fetch that finished meanwhile changed them.
+            const oldItems = get(this.items);
             this.items.set(items);
-            this.select(restoreSelection(oldItems, oldSelection, items));
+            this.select(restoreSelection(oldItems, get(this.selection), items));
         } catch (err) {
-            this.notify(String((err as Error).message ?? err));
+            if (request === this.fetchRequest) {
+                this.notify(String((err as Error).message ?? err));
+            }
         } finally {
-            this.searching.set(false);
+            if (request === this.fetchRequest) {
+                this.searching.set(false);
+            }
         }
     }
 
@@ -365,6 +386,7 @@ export class BrowserController {
         await this.ready;
         const current = mods.alt ? negated(item.node) : item.node;
         const previous = textNode(normaliseSearchText(get(this.searchText)));
+        const request = ++this.searchRequest;
         try {
             let search: string;
             switch (sidebarJoin(mods)) {
@@ -387,6 +409,9 @@ export class BrowserController {
                     break;
                 default:
                     search = (await buildSearchString(current)).val;
+            }
+            if (request !== this.searchRequest) {
+                return;
             }
             await this.searchFor(search);
             await this.updateHistory(search);
@@ -437,6 +462,7 @@ export class BrowserController {
                 undoable: false,
             });
             const config = await this.readModeConfig(notesMode);
+            ++this.fetchRequest;
             const items = await this.findItems(this.lastSearch, notesMode, config.sort);
             // Switch the table over in one go, so rows, columns and mode agree.
             this.activeColumns.set(config.active);
@@ -918,6 +944,7 @@ export class BrowserController {
             this.notify(String((err as Error).message ?? err));
             return;
         }
+        ++this.fetchRequest;
         const newItems = await this.findItems(this.lastSearch);
         this.items.set(newItems);
         this.select(selectionForItems(newItems, nextItem === null ? [] : [nextItem], nextItem));
