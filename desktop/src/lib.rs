@@ -15,17 +15,20 @@ pub mod demo;
 pub mod desktop_api;
 pub mod downloads;
 pub mod http;
+pub mod js_dialogs;
 pub mod menu;
 pub mod profile;
 pub mod recording;
 pub mod rpc;
 pub mod scheme;
 pub mod settings;
+pub mod smoke;
 pub mod sync;
 pub mod updater;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicI32;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -38,6 +41,7 @@ use anki_proto::decks::DeckTreeNode;
 use anki_proto::decks::DeckTreeRequest;
 pub use scheme::WebRoot;
 pub use settings::Settings;
+use tauri::webview::PageLoadEvent;
 use tauri::AppHandle;
 use tauri::RunEvent;
 use tauri::TitleBarStyle;
@@ -65,8 +69,12 @@ pub struct AppState {
     /// Set once the shell has finished its before-quit work; the next close
     /// request is then allowed through.
     quitting: AtomicBool,
+    /// The process exit status once the app has finished closing.
+    exit_code: AtomicI32,
     /// True under `--serve`: test-only commands such as seeding are allowed.
     serve_mode: AtomicBool,
+    /// True under `--smoke`: the smoke script's commands are allowed.
+    smoke_mode: AtomicBool,
     /// The release an update check found; see updater.rs.
     pending_update: Mutex<Option<updater::PendingUpdate>>,
 }
@@ -83,7 +91,9 @@ impl AppState {
             app: Mutex::new(None),
             main_thread: std::thread::current().id(),
             quitting: AtomicBool::new(false),
+            exit_code: AtomicI32::new(0),
             serve_mode: AtomicBool::new(false),
+            smoke_mode: AtomicBool::new(false),
             pending_update: Mutex::new(None),
         }
     }
@@ -96,6 +106,14 @@ impl AppState {
         self.serve_mode.store(true, Ordering::SeqCst);
     }
 
+    pub fn in_smoke_mode(&self) -> bool {
+        self.smoke_mode.load(Ordering::SeqCst)
+    }
+
+    pub fn set_smoke_mode(&self) {
+        self.smoke_mode.store(true, Ordering::SeqCst);
+    }
+
     pub fn is_quitting(&self) -> bool {
         self.quitting.load(Ordering::SeqCst)
     }
@@ -103,9 +121,15 @@ impl AppState {
     /// Called by the shell when it is done (sync on quit finished): exits the
     /// app, which runs the backup and closes the collection.
     pub fn quit(&self) {
+        self.exit_with(0);
+    }
+
+    /// `quit` with a process exit status (a smoke run's verdict).
+    pub fn exit_with(&self, code: i32) {
         self.quitting.store(true, Ordering::SeqCst);
+        self.exit_code.store(code, Ordering::SeqCst);
         if let Some(app) = self.app_handle() {
-            app.exit(0);
+            app.exit(code);
         }
     }
 
@@ -180,6 +204,8 @@ pub struct Options {
     pub base: Option<PathBuf>,
     /// Add this many demo notes if the collection is empty.
     pub seed: Option<usize>,
+    /// Run this script in the window and exit with its verdict (smoke.rs).
+    pub smoke: Option<PathBuf>,
 }
 
 impl Options {
@@ -191,6 +217,7 @@ impl Options {
                 "--serve" => options.serve = args.next().and_then(|p| p.parse().ok()),
                 "--base" => options.base = args.next().map(PathBuf::from),
                 "--seed" => options.seed = args.next().and_then(|n| n.parse().ok()),
+                "--smoke" => options.smoke = args.next().map(PathBuf::from),
                 _ => eprintln!("ignoring argument {arg}"),
             }
         }
@@ -294,6 +321,17 @@ fn run_window(options: Options) {
             let state = open_state(&options, WebRoot::locate(resource_dir));
             eprintln!("serving web assets from {}", state.web.web.display());
             state.set_app_handle(app.handle().clone());
+            let smoke_script = Mutex::new(match &options.smoke {
+                Some(path) => Some(smoke::prepare(&state, path)?),
+                None => None,
+            });
+            // A smoke run stays out of the way of whoever is at the desk: no
+            // Dock icon, never active, and its window is never shown.
+            let in_background = options.smoke.is_some();
+            #[cfg(target_os = "macos")]
+            if in_background {
+                app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+            }
             app.manage(state);
 
             // Unattended backups, as main.py's periodic backup timer.
@@ -326,10 +364,23 @@ fn run_window(options: Options) {
             .title_bar_style(TitleBarStyle::Overlay)
             .hidden_title(true)
             .visible(false)
+            .on_page_load(move |webview, payload| {
+                // The smoke script runs once, in the first page to load.
+                if payload.event() == PageLoadEvent::Finished {
+                    if let Some(script) = smoke_script.lock().expect("smoke lock").take() {
+                        eprintln!("smoke: running the script");
+                        let _ = webview.eval(&script);
+                    }
+                }
+            })
             .build()?;
+            #[cfg(target_os = "macos")]
+            window.with_webview(|webview| unsafe { js_dialogs::install(webview.inner()) })?;
             let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
             let _ = window.set_background_color(Some(ground_color(dark)));
-            window.show()?;
+            if !in_background {
+                window.show()?;
+            }
             eprintln!("main window created");
 
             // Closing the window first lets the shell finish (sync on quit),
@@ -364,6 +415,12 @@ fn run_window(options: Options) {
             if let Err(err) = profile::close_collection(&state.backend) {
                 eprintln!("close collection: {err:#}");
             }
+            // The event loop ends the process with 0 whatever code `exit`
+            // was given, so a failing status is applied here.
+            let code = state.exit_code.load(Ordering::SeqCst);
+            if code != 0 {
+                std::process::exit(code);
+            }
         }
     });
 }
@@ -389,13 +446,17 @@ mod tests {
 
     #[test]
     fn parses_options() {
-        let args = ["--serve", "4010", "--base", "/tmp/x", "--seed", "12"].map(String::from);
+        let args = [
+            "--serve", "4010", "--base", "/tmp/x", "--seed", "12", "--smoke", "s.js",
+        ]
+        .map(String::from);
         assert_eq!(
             Options::from_args(args.into_iter()),
             Options {
                 serve: Some(4010),
                 base: Some(PathBuf::from("/tmp/x")),
                 seed: Some(12),
+                smoke: Some(PathBuf::from("s.js")),
             }
         );
         assert_eq!(Options::from_args(std::iter::empty()), Options::default());

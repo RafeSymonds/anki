@@ -80,6 +80,9 @@ pub fn handle(state: &AppState, cmd: &str, body: &[u8]) -> Reply {
                 .map(|path| serde_json::json!({ "path": path.to_string_lossy() })),
         );
     }
+    if cmd.starts_with("smoke") {
+        return crate::smoke::handle(state, cmd, body);
+    }
     match cmd {
         "openLink" => {
             let url = String::from_utf8_lossy(body);
@@ -174,7 +177,7 @@ pub fn handle(state: &AppState, cmd: &str, body: &[u8]) -> Reply {
     }
 }
 
-fn json(value: Value) -> Reply {
+pub(crate) fn json(value: Value) -> Reply {
     tauri::http::Response::builder()
         .status(StatusCode::OK)
         .header(tauri::http::header::CONTENT_TYPE, "application/json")
@@ -194,11 +197,23 @@ pub fn open_link(url: &str) -> Result<(), String> {
     if !link_is_allowed(url) {
         return Err(format!("refusing to open link: {url}"));
     }
-    std::process::Command::new("open")
-        .arg(url)
+    let mut command = std::process::Command::new("open");
+    command.arg(url);
+    run_open(command, url)
+}
+
+/// Hand a link or file to macOS's `open`. Under `ANKI_TEST_NO_OPEN` (set by
+/// `bin/anki serve --fresh` and `bin/anki smoke`) it only logs, so a test run
+/// never opens the browser, Finder or another app on the desk.
+fn run_open(mut command: std::process::Command, what: &str) -> Result<(), String> {
+    if std::env::var_os("ANKI_TEST_NO_OPEN").is_some() {
+        eprintln!("ANKI_TEST_NO_OPEN: not opening {what}");
+        return Ok(());
+    }
+    command
         .spawn()
         .map(|_| ())
-        .map_err(|err| format!("open {url}: {err}"))
+        .map_err(|err| format!("open {what}: {err}"))
 }
 
 /// Only web and mail links leave the app; anything else could run a program.
@@ -218,11 +233,8 @@ fn open_media(state: &AppState, name: &str, reveal: bool) -> Result<(), String> 
     if reveal {
         command.arg("-R");
     }
-    command
-        .arg(&path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|err| format!("open {}: {err}", path.display()))
+    command.arg(&path);
+    run_open(command, &path.display().to_string())
 }
 
 /// Show a native open-file dialog. Runs on the main thread, which is where

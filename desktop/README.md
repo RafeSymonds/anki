@@ -22,12 +22,15 @@ desktop/                     Rust crate `anki-desktop` (Tauri app + HTTP mode)
   src/backup.rs              .colpkg backups into <profile>/backups (on quit, and Tools > Create Backup)
   src/recording.rs           stores editor recordings (/_desktop/saveRecording/{name}) for addMediaFromPath
   src/updater.rs             in-app updates from the newest GitHub release (see Updates)
+  src/js_dialogs.rs          alert/confirm/prompt as native sheets (wry's web view has none)
+  src/smoke.rs               `--smoke script.js`: drive the real window and exit with the verdict
   Info.plist                 microphone usage description; merged into the bundle and embedded in the dev binary
   web/card.html              the document cards render in (loads js/reviewer.js)
   tests/backend.rs           integration tests against a temporary collection
   tests/simulation.rs        seeded random operation sequences with invariants (ANKI_SIM_SEED/STEPS)
   tests/sync.rs              close/reopen and the error-kind header, against a temporary collection
   tests/updater.rs           the update commands with no app around them
+  tests/smoke.js             the smoke run's script (bin/anki smoke)
   examples/seed.rs           `cargo run -p anki-desktop --example seed -- <profile dir>`
 ts/lib/desktop/              the Svelte app shell (mounted by ts/routes/+page.svelte)
   App.svelte                 shell: sidebar + screens (overview, review, add, embedded page)
@@ -292,6 +295,8 @@ bin/anki serve [port] [--fresh]   HTTP mode; --fresh seeds out/anki-e2e-base
 bin/anki e2e                  Playwright e2e (= just test-e2e-desktop)
 bin/anki sveltekit            rebuild only the SvelteKit app (the shell) without ninja, ~35 s
 bin/anki e2e-quick [port] [spec]   e2e without rebuilding assets (pair with `bin/anki sveltekit`)
+bin/anki smoke                the real window driven by desktop/tests/smoke.js, in the background
+bin/anki test                 every layer below, stopping at the first failure
 bin/anki package [--universal]    self-contained Anki.app and .dmg in target/release/bundle
 bin/anki release <version>    build and publish that version on GitHub
 bin/anki update               install the newest GitHub release over the installed app
@@ -318,6 +323,25 @@ Working in a git worktree (several people or agents at once): run
 `bin/anki e2e-quick <port>` instead of the ninja-based recipes, and pick a
 distinct port per worktree. The ninja build in the main checkout ignores
 `.claude/`, where agent worktrees live.
+
+## Testing
+
+`bin/anki test` rebuilds the shell, then runs every layer; nothing runs on
+GitHub. Other pages (reviewer, editor) need `just web` after a change.
+
+1. `cargo test -p anki-desktop`: unit, backend integration, simulation, sync.
+2. `yarn vitest run lib/desktop` (from `ts/`): the shell's logic.
+3. Playwright (`bin/anki e2e-quick`) in Chromium and WebKit over `--serve`.
+   Headless. Dialogs are the browser's own, answered with `page.once("dialog")`.
+4. The smoke run (`bin/anki smoke`): the real window, the one place wry's
+   WKWebView, the `anki://` scheme and the native dialogs are exercised.
+   Playwright cannot see this layer: a missing delegate method once made
+   `prompt()` return null in the app, so Create Deck did nothing, while every
+   spec passed. `--smoke` keeps the app out of the way (no Dock icon, never
+   active, window never shown) and answers each confirm or prompt from the
+   script's `smokeAnswer` queue without showing the sheet, so it can run while
+   you work. Add a check to `desktop/tests/smoke.js` when a feature depends on
+   something only the real window does.
 
 ## Releasing
 

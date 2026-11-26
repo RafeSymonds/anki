@@ -43,7 +43,8 @@ regardless of stylesheet order. Use `--app-*` tokens in new components rather
 than hard-coded colours, and keep both themes working. `editor-theme.ts` is
 the same idea for the note editor's own document.
 
-**Tests.** Four layers, all expected to pass:
+**Tests.** Five layers, all expected to pass; `bin/anki test` runs them all
+(no CI runs on GitHub):
 
 - `cargo test -p anki-desktop` — unit, backend integration, simulation, sync.
 - `cd ts && ../out/extracted/node/bin/yarn vitest run lib/desktop` — the
@@ -56,6 +57,9 @@ the same idea for the note editor's own document.
   last and reseeds.
 - `ts/tests/desktop/monkey.spec.ts` — a seeded random walk that fails on any
   page error or 5xx. Extend it when you add a screen.
+- `bin/anki smoke` — `desktop/tests/smoke.js` run in the real window (wry's
+  WKWebView, native dialogs), hidden and in the background. Playwright cannot
+  catch a bug that only the real window has; add a check here for those.
 
 **Two traps.** Playwright's `getByRole(role, { name })` matches substrings, so
 a new control whose accessible name contains "Add", "Browse", "Options" or

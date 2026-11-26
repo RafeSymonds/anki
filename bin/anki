@@ -12,6 +12,8 @@
 #   bin/anki e2e               run the Playwright end-to-end tests against `serve`
 #   bin/anki sveltekit         rebuild only the SvelteKit app (the shell) without ninja
 #   bin/anki e2e-quick [port] [playwright args]   e2e without rebuilding assets
+#   bin/anki smoke             drive the real window with desktop/tests/smoke.js (fresh collection)
+#   bin/anki test              every test layer: Rust, vitest, Playwright e2e, the real-window smoke run
 #   bin/anki worktree-init     prepare out/ in a git worktree (shares heavy deps with the main checkout)
 #   bin/anki package [--universal]    build a self-contained Anki.app and .dmg (target/release/bundle)
 #   bin/anki release <version> build and publish that version on GitHub (Actions does the work)
@@ -116,6 +118,8 @@ serve() {
         mkdir -p "$downloads"
         printf 'not a real package' > "$downloads/Example Shared Deck.apkg"
         export ANKI_DOWNLOADS_DIR="$downloads"
+        # Specs click links and Show in Finder; log them instead of opening.
+        export ANKI_TEST_NO_OPEN=1
     fi
     build_app
     exec "$BIN" --serve "$port" --base "$base" "${seed[@]}"
@@ -156,6 +160,46 @@ e2e_quick() {
     shift || true
     PLAYWRIGHT_BROWSERS_PATH="$ROOT/out/playwright-browsers" ANKI_DESKTOP_PORT="$port" \
         "$ROOT/out/extracted/node/bin/yarn" playwright test -c playwright.desktop.config.ts "$@"
+}
+
+# The real window (WKWebView through wry, the anki:// scheme, native dialogs)
+# driven by desktop/tests/smoke.js; see desktop/src/smoke.rs. The window is
+# never shown and the app never takes focus; exits with the script's verdict.
+smoke() {
+    build_app
+    local base="$ROOT/out/anki-smoke-base"
+    rm -rf "$base"
+    local downloads="$ROOT/out/anki-smoke-downloads"
+    rm -rf "$downloads"
+    mkdir -p "$downloads"
+    local log="$ROOT/out/anki-smoke.log"
+    local status=0
+    echo "==> smoke run in the real window"
+    # Nothing may reach the screen: links are logged, file pickers cancel.
+    ANKI_DOWNLOADS_DIR="$downloads" ANKI_NO_MENU=1 ANKI_TEST_NO_OPEN=1 \
+        ANKI_TEST_FILE_PICK="" ANKI_TEST_FILE_SAVE="" \
+        "$BIN" --base "$base" --seed 24 --smoke "$ROOT/desktop/tests/smoke.js" >"$log" 2>&1 ||
+        status=$?
+    grep -E '^(ok|FAIL)' "$log" || true
+    if [[ $status -ne 0 ]]; then
+        echo "smoke run failed (exit $status); full log: $log" >&2
+    fi
+    return $status
+}
+
+# Every layer, stopping at the first that fails. The shell is rebuilt first so
+# the browser layers test the current code; other pages (the reviewer, the
+# editor) need `just web` after a change.
+test_all() {
+    sveltekit_build
+    echo "==> Rust: unit, backend, simulation, sync"
+    cargo test -p anki-desktop
+    echo "==> vitest: the shell's logic"
+    (cd "$ROOT/ts" && ../out/extracted/node/bin/yarn vitest run lib/desktop)
+    echo "==> Playwright: Chromium and WebKit"
+    e2e_quick "${ANKI_E2E_PORT:-40100}"
+    smoke
+    echo "==> all layers passed"
 }
 
 package() {
@@ -250,13 +294,15 @@ case "${1:-}" in
     e2e) just test-e2e-desktop ;;
     sveltekit) sveltekit_build ;;
     e2e-quick) shift; e2e_quick "$@" ;;
+    smoke) smoke ;;
+    test) test_all ;;
     worktree-init) worktree_init ;;
     package) shift; package "$@" ;;
     release) shift; release "$@" ;;
     update) shift; "$ROOT/bin/install-anki" --update "$@" ;;
     bench) shift; bench "$@" ;;
     *)
-        sed -n '2,21p' "$ROOT/bin/anki"
+        sed -n '2,23p' "$ROOT/bin/anki"
         exit 2
         ;;
 esac

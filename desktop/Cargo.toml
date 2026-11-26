@@ -35,6 +35,13 @@ serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-updater.workspace = true
 
+# Native alert/confirm/prompt panels for the web view (js_dialogs.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
 [dev-dependencies]
 rand.workspace = true
 tempfile.workspace = true
